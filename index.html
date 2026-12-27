@@ -1,30 +1,23 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#f8f6f0">
 <title>日常的章節</title><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-180.png"><meta name="apple-mobile-web-app-title" content="日常的章節">
 <style>body{margin:0;min-height:100dvh;display:grid;place-items:center;background:#f9f8f3;color:#263331;font:16px/1.7 system-ui,"Noto Sans TC",sans-serif}main{width:min(340px,86vw)}img{width:72px;border-radius:18px}h1{font:600 26px/1.4 "Noto Serif TC","Songti TC",serif;margin:12px 0 20px}label{display:block;margin:14px 0}input{display:block;width:100%;box-sizing:border-box;font:inherit;padding:11px 12px;border:1px solid #b9c5bc;border-radius:10px;background:#fffefa}button{width:100%;min-height:48px;margin-top:10px;border:0;border-radius:24px;background:#456656;color:#fff;font:600 16px system-ui}button:disabled{opacity:.6}#msg{min-height:1.7em;color:#8a2f2a}</style></head>
-<body><main><img src="icon-180.png" alt=""><h1>日常的章節</h1><form id="f"><label>Email<input id="mail" type="email" autocomplete="username" required></label><label>密碼<input id="pass" type="password" autocomplete="current-password" required></label><button id="go">登入</button></form><p id="msg" role="status"></p></main>
+<body><main><img src="icon-180.png" alt=""><h1>日常的章節</h1><form id="f" autocomplete="off"><label>專屬連結<input id="link" required placeholder="貼上完整連結"></label><button id="go">打開旅行手帖</button></form><p id="msg" role="status"></p></main>
 <script>(()=>{
-// 登入與連線，登入頁和網站共用。資料庫位址與公開金鑰由 build.cjs 填入；權限由資料庫的 RLS 把關
+// 專屬連結與連線，入口頁和網站共用。資料庫位址與公開金鑰由 build.cjs 填入；密鑰只在連結與手機裡，由資料庫的 RLS 比對
 const CLOUD_URL='https://qbzpmaksgdqtvmluukxo.supabase.co',CLOUD_KEY='sb_publishable_wLALVWL6fySLU6vqJbhNcA_MJrpSnLd',SESSION='osaka.2027.session'
-const session=()=>{try{return JSON.parse(localStorage.getItem(SESSION))}catch{return null}}
-async function request(path,opt={},token){
- const r=await fetch(CLOUD_URL+path,{...opt,cache:'no-store',signal:AbortSignal.timeout(opt.wait||20000),headers:{apikey:CLOUD_KEY,'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),...opt.headers}})
+const session=()=>localStorage.getItem(SESSION)
+function takeKey(text){const k=/(?:^|#k=)([\w-]{43})$/.exec(text.trim())?.[1];if(k)localStorage.setItem(SESSION,k);return !!k}
+takeKey(location.hash);addEventListener('hashchange',()=>{if(takeKey(location.hash))location.reload()})
+async function cloud(path,opt={}){
+ if(!session())throw Object.assign(Error('需要專屬連結'),{status:403})
+ const r=await fetch(CLOUD_URL+'/rest/v1/'+path,{...opt,cache:'no-store',signal:AbortSignal.timeout(opt.wait||20000),headers:{apikey:CLOUD_KEY,'x-trip-key':session()||'','Content-Type':'application/json',...opt.headers}})
  const body=await r.json().catch(()=>null)
- if(!r.ok)throw Object.assign(Error(body?.msg||body?.message||body?.error_description||'HTTP '+r.status),{status:r.status})
+ if(!r.ok)throw Object.assign(Error(body?.message||'HTTP '+r.status),{status:r.status})
  return body
-}
-async function auth(type,body){
- const s=await request('/auth/v1/token?grant_type='+type,{method:'POST',body:JSON.stringify(body)})
- localStorage.setItem(SESSION,JSON.stringify({access:s.access_token,refresh:s.refresh_token,until:Date.now()+s.expires_in*1000}))
-}
-async function cloud(path,opt){
- let s=session();if(!s)throw Object.assign(Error('請重新登入'),{status:401})
- const renew=async()=>{try{await auth('refresh_token',{refresh_token:s.refresh})}catch(e){if([400,401,403].includes(e.status)){localStorage.removeItem(SESSION);e.status=401}throw e}s=session()}
- if(s.until<Date.now()+60000)await renew()
- try{return await request('/rest/v1/'+path,opt,s.access)}catch(e){if(e.status!==401)throw e;await renew();return request('/rest/v1/'+path,opt,s.access)}
 }
 async function fetchApp(){
  const row=(await cloud('app?select=rev,html&id=eq.1',{wait:60000}))[0]
- if(!row?.html)throw Error('這個帳號沒有這趟旅行的權限')
+ if(!row?.html)throw Error('這條專屬連結無效或已更換，請貼上最新的連結。')
  await (await caches.open('app')).put('app',new Response(row.html,{headers:{'Content-Type':'text/html; charset=utf-8','X-Rev':row.rev}}))
 }
 
@@ -35,8 +28,9 @@ async function open(){
  if(!navigator.serviceWorker.controller)await new Promise(r=>{navigator.serviceWorker.addEventListener('controllerchange',r,{once:true});setTimeout(r,3000)})
  await fetchApp();location.reload()
 }
-const fail=e=>{$('go').disabled=false;msg(e.status===400?'Email 或密碼不正確。':e instanceof TypeError||/Timeout/.test(e.name)?'連不上網路，請確認連線後再試。':e.message)}
-$('f').onsubmit=async e=>{e.preventDefault();$('go').disabled=true;try{await auth('password',{email:$('mail').value.trim(),password:$('pass').value});await open()}catch(x){fail(x)}}
-if(!('serviceWorker' in navigator&&'caches' in window)){$('go').disabled=true;msg('請改用 Safari 或 Chrome 的一般視窗開啟。')}
-else if(session())open().catch(fail)
+const fail=e=>{$('go').disabled=false;msg(e instanceof TypeError||/Timeout/.test(e.name)?'連不上網路，請確認連線後再試。':e.message)}
+const start=()=>{$('go').disabled=true;open().catch(fail)}
+$('f').onsubmit=e=>{e.preventDefault();if(takeKey($('link').value))start();else msg('連結不完整，請重新複製整條連結。')}
+if(!('serviceWorker' in navigator&&'caches' in window)){$('go').disabled=true;msg('請複製專屬連結，改用 Safari 或 Chrome 的一般視窗開啟。')}
+else if(session())start()
 })()</script></body></html>
