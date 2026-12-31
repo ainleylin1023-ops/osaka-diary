@@ -4,6 +4,7 @@ self.addEventListener('install',e=>e.waitUntil(caches.open('shell').then(c=>c.ad
 self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()))
 self.addEventListener('fetch',e=>{
  const u=new URL(e.request.url);if(e.request.method!=='GET'||!u.href.startsWith(self.registration.scope))return
+ if(u.href.startsWith(self.registration.scope+'visit/'))return // 訪客版不經過兩人共用版的快取
  if(e.request.mode==='navigate')e.respondWith((async()=>await (await caches.open('app')).match(self.registration.scope+'app')||fetch(e.request).then(async r=>{if(r.ok)(await caches.open('shell')).put('./',r.clone());return r}).catch(async()=>(await caches.open('shell')).match('./')))())
  else e.respondWith((async()=>await (await caches.open('shell')).match(e.request)||fetch(e.request))())
 })

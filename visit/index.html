@@ -1,0 +1,31 @@
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#f8f6f0">
+<title>日常的章節｜訪客版</title><meta name="referrer" content="no-referrer"><link rel="apple-touch-icon" href="../icon-180.png"><meta name="apple-mobile-web-app-title" content="日常的章節">
+<style>body{margin:0;min-height:100dvh;display:grid;place-items:center;background:#f9f8f3;color:#263331;font:16px/1.7 system-ui,"Noto Sans TC",sans-serif}main{width:min(340px,86vw)}img{width:72px;border-radius:18px}h1{font:600 26px/1.4 "Noto Serif TC","Songti TC",serif;margin:12px 0 20px}label{display:block;margin:14px 0}input{display:block;width:100%;box-sizing:border-box;font:inherit;padding:11px 12px;border:1px solid #b9c5bc;border-radius:10px;background:#fffefa}button{width:100%;min-height:48px;margin-top:10px;border:0;border-radius:24px;background:#456656;color:#fff;font:600 16px system-ui}button:disabled{opacity:.6}#msg{min-height:1.7em;color:#8a2f2a}</style></head>
+<body><main><img src="../icon-180.png" alt=""><h1>日常的章節</h1><p>訪客版，可以看，不能修改。</p><form id="f" autocomplete="off"><label>訪客連結<input id="link" required placeholder="貼上完整連結"></label><button id="go">打開旅行手帖</button></form><p id="msg" role="status"></p></main>
+<script>(()=>{
+// 訪客連結：密鑰只能讀取，由資料庫的 RLS 比對；和兩人共用的專屬連結分開，可單獨停用
+const CLOUD_URL='https://qbzpmaksgdqtvmluukxo.supabase.co',CLOUD_KEY='sb_publishable_wLALVWL6fySLU6vqJbhNcA_MJrpSnLd',SESSION='osaka.visit.key'
+const $=id=>document.getElementById(id),msg=t=>$('msg').textContent=t
+let key=''
+const take=t=>{const k=/(?:^|#k=)([\w-]{43})$/.exec(t.trim())?.[1];if(k){key=k;try{localStorage.setItem(SESSION,k)}catch{}}return !!k}
+if(take(location.hash))history.replaceState(null,'',location.pathname) // 密鑰不留在網址列
+else try{key=localStorage.getItem(SESSION)||''}catch{}
+async function cloud(path){
+ const r=await fetch(CLOUD_URL+'/rest/v1/'+path,{cache:'no-store',signal:AbortSignal.timeout(60000),headers:{apikey:CLOUD_KEY,'x-trip-key':key}})
+ if(!r.ok)throw Error('讀取失敗（'+r.status+'），請稍後再試。')
+ return r.json()
+}
+const revs=async()=>JSON.stringify(await Promise.all([cloud('trip?select=rev&id=eq.1'),cloud('journal?select=day,rev&order=day'),cloud('visit_app?select=rev&id=eq.1')]))
+async function open(){
+ $('go').disabled=true;msg('正在打開旅行手帖…')
+ const [[app],[trip],start]=await Promise.all([cloud('visit_app?select=html&id=eq.1'),cloud('trip?select=data&id=eq.1'),revs()])
+ if(!app||!trip)throw Error('這條訪客連結無效或已停用，請向主人要新的連結。')
+ const days={}
+ window.VISIT={trip:trip.data,journal:n=>days[n]??=cloud('journal?select=data&day=eq.'+n).then(r=>r[0]?.data||null),changed:async()=>await revs()!==start}
+ document.open();document.write(app.html);document.close()
+}
+const start=()=>open().catch(e=>{$('go').disabled=false;msg(e instanceof TypeError||/Timeout/.test(e.name)?'連不上網路，請確認連線後再試。':e.message)})
+$('f').onsubmit=e=>{e.preventDefault();if(take($('link').value))start();else msg('連結不完整，請重新複製整條連結。')}
+addEventListener('hashchange',()=>{if(/^#k=/.test(location.hash))location.reload()})
+if(key)start()
+})()</script></body></html>
